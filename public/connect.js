@@ -1,5 +1,5 @@
 // ===== 🔗 কানেক্ট: Facebook পেজ / Instagram / WhatsApp / কুরিয়ার — নিজে নিজে, বাটন চেপে =====
-let CFG = null, WA_SESSION = null;
+let CFG = null, WA_SESSION = null, PICK = null;
 
 function loadFB(cfg) {
   return new Promise((resolve, reject) => {
@@ -19,6 +19,14 @@ window.addEventListener('message', ev => {
 
 const when = t => t ? new Date(t).toLocaleDateString('bn-BD', { day: 'numeric', month: 'short' }) : '';
 const warnHttps = () => (location.protocol !== 'https:' && !/^(localhost|127\.)/.test(location.hostname)) ? `<div class="note" style="background:#fde8e8">⚠ Facebook লগইন শুধু https সাইটে চলে। এই সাইটটা https-এ খুলুন।</div>` : (location.protocol !== 'https:' ? `<div class="note" style="background:#fde8e8">⚠ localhost-এ Facebook লগইন চলে না — Render বা ngrok-এর https লিংক দিয়ে খুলুন।</div>` : '');
+
+
+// লগইনের পর: কোন কোন পেজ এই অ্যাকাউন্টে কানেক্ট হবে সেটা ইউজার নিজে বাছে (কোনো পেজ নিজে নিজে কানেক্ট হয় না)
+function showPick() {
+  const r = PICK, out = $('#fbOut');
+  const rows = r.pages.map(p => `<label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0;cursor:pointer"><input type="checkbox" style="width:auto;margin-top:3px" data-pg="${esc(p.pageId)}" data-else="${p.elsewhere ? 1 : 0}" ${p.already ? 'checked' : ''}><span><b>📘 ${esc(p.name)}</b>${p.igUsername ? ` <span class="small">📸 @${esc(p.igUsername)}</span>` : ''}${p.already ? ' <span class="chip" style="background:#e1f7ea">এখানে কানেক্টেড</span>' : ''}${p.elsewhere ? ' <span class="chip" style="background:#fff3cd">অন্য অ্যাকাউন্টে আছে</span>' : ''}</span></label>`).join('');
+  out.innerHTML = `<div class="card" style="margin:8px 0;padding:10px"><b>${esc(r.user)}</b> যে পেজগুলোর অ্যাডমিন:<p class="mut small">এই অ্যাকাউন্টে যে পেজগুলোতে AI কাজ করবে শুধু সেগুলো টিক দিন। বাকিগুলো এই অ্যাকাউন্টে আসবে না।</p>${rows}<div class="row" style="margin-top:8px"><button data-a="fbSelect">✅ টিক দেওয়াগুলো কানেক্ট করুন</button><button class="sec" data-a="fbCancel">বাতিল</button></div></div>`;
+}
 
 const viewConnect = guard(async () => {
   CFG = await api('/connect/config');
@@ -68,9 +76,25 @@ Object.assign(act, {
       out.innerHTML = '<div class="note">⏳ পেজ কানেক্ট হচ্ছে…</div>';
       const r = await api('/connect/facebook', { body: a.code ? { code: a.code } : { accessToken: a.accessToken } }).catch(e => ({ ok: false, error: e.message }));
       if (!r.ok) { out.innerHTML = `<div class="note" style="background:#fde8e8">❌ ${esc(r.error)}</div>`; return; }
-      viewConnect(); setTimeout(() => { $('#fbOut').innerHTML = `<div class="note" style="background:#e1f7ea">✅ কানেক্ট হয়েছে: ${r.connected.map(p => esc(p.name) + (p.igUsername ? ' + @' + esc(p.igUsername) : '')).join(', ')}</div>`; }, 400);
+      PICK = r; showPick();
     })(), opts);
   },
+  fbSelect: guard(async () => {
+    const out = $('#fbOut'), ids = [], take = [];
+    out.querySelectorAll('input[data-pg]:checked').forEach(i => { ids.push(i.dataset.pg); if (i.dataset.else === '1') take.push(i.dataset.pg); });
+    if (!ids.length) return toast('অন্তত একটা পেজ টিক দিন');
+    if (take.length && !confirm('টিক দেওয়া কিছু পেজ এখন অন্য একটা অ্যাকাউন্টে কানেক্ট করা আছে। সেখান থেকে সরিয়ে এই অ্যাকাউন্টে আনবেন?')) return;
+    out.innerHTML = '<div class="note">⏳ পেজ কানেক্ট হচ্ছে…</div>';
+    const r = await api('/connect/facebook/select', { body: { pendingId: PICK.pendingId, pageIds: ids, takeover: take } }).catch(e => ({ ok: false, error: e.message }));
+    PICK = null;
+    if (!r.ok) { out.innerHTML = `<div class="note" style="background:#fde8e8">❌ ${esc(r.error)}</div>`; return; }
+    viewConnect();
+    setTimeout(() => {
+      $('#fbOut').innerHTML = (r.connected.length ? `<div class="note" style="background:#e1f7ea">✅ কানেক্ট হয়েছে: ${r.connected.map(p => esc(p.name) + (p.igUsername ? ' + @' + esc(p.igUsername) : '')).join(', ')}</div>` : '')
+        + (r.skipped.length ? `<div class="note" style="background:#fde8e8">⚠ কানেক্ট হয়নি: ${r.skipped.map(p => esc(p.name) + ' (' + esc(p.reason) + ')').join(', ')}</div>` : '');
+    }, 400);
+  }),
+  fbCancel: () => { PICK = null; $('#fbOut').innerHTML = ''; },
   connectWa: () => {
     if (!window.FB) return toast('Facebook SDK এখনো লোড হচ্ছে — ২ সেকেন্ড পর আবার চাপুন');
     WA_SESSION = null; const out = $('#waOut');

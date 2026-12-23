@@ -79,6 +79,14 @@ router.get('/status', (req, res) => {
 
 // ---------- Facebook Page + Instagram ----------
 // ব্রাউজার FB.login দিয়ে `code` (বা accessToken) পাঠায়। যে পেজগুলোর অনুমতি ইউজার Meta-র ডায়ালগে দিয়েছে সেগুলোই আসে।
+// ধাপ ১: লগইনের পর এই ইউজার যত পেজের অ্যাডমিন তার তালিকা আনে, কিন্তু কিছুই কানেক্ট করে না।
+// (আপনার মতো এজেন্সির Facebook-এ অনেক ক্লায়েন্টের পেজ থাকে; সব একসাথে এক অ্যাকাউন্টে ঢুকে গেলে একজনের পেজ আরেকজন দেখে ফেলত।)
+// পেজের টোকেন সার্ভারের মেমোরিতে ১০ মিনিট থাকে, ব্রাউজারে কখনো যায় না।
+const pending = new Map();
+const PENDING_MS = 10 * 60e3;
+const sweepPending = () => { const now = Date.now(); for (const [k, v] of pending) if (v.exp < now) pending.delete(k); };
+const routeOwner = key => { const ws = S.routeFor(key); return ws && S.peek(ws) ? ws : null; };
+
 router.post('/facebook', w(async (req, res) => {
   if (!ready()) bad('সার্ভারে META_APP_ID / META_APP_SECRET সেট করা নেই', 503);
   const { code, accessToken } = req.body || {};
@@ -88,17 +96,43 @@ router.post('/facebook', w(async (req, res) => {
   const list = await g('GET', '/me/accounts', { params: { fields: 'id,name,access_token,instagram_business_account{id,username}', limit: 100 }, token: userToken });
   const pages = (list.data || []).filter(p => p.access_token);
   if (!pages.length) return res.json({ ok: false, error: 'কোনো Facebook পেজ পাওয়া যায়নি। লগইনের সময় পেজটা টিক দিয়ে অনুমতি দিতে হবে (আর আপনাকে পেজের অ্যাডমিন হতে হবে)।' });
-  const out = [];
-  for (const pg of pages) {
+  sweepPending();
+  const pendingId = crypto.randomBytes(16).toString('hex');
+  pending.set(pendingId, { ws: S.wsId(), uid: req.user.id, fbUserId: String(me.id), userName: me.name, exp: Date.now() + PENDING_MS, pages });
+  const mine = new Set(S.D().channels.pages.map(p => p.pageId));
+  res.json({
+    ok: true, pick: true, pendingId, user: me.name,
+    pages: pages.map(pg => {
+      const ig = pg.instagram_business_account || null, owner = routeOwner('fb:' + pg.id);
+      return { pageId: String(pg.id), name: pg.name, igUsername: ig ? (ig.username || '') : '', already: mine.has(String(pg.id)), elsewhere: !!owner && owner !== S.wsId() };
+    }),
+  });
+}));
+
+// ধাপ ২: শুধু যে পেজগুলো বাছা হয়েছে সেগুলোই এই অ্যাকাউন্টে কানেক্ট হয়।
+// অন্য অ্যাকাউন্টে থাকা পেজ নিজে নিজে সরানো হয় না: "takeover"-এ স্পষ্ট করে বললে তবেই।
+router.post('/facebook/select', w(async (req, res) => {
+  const b = req.body || {}, p = pending.get(String(b.pendingId || ''));
+  if (!p || p.exp < Date.now()) { pending.delete(String(b.pendingId || '')); bad('সময় শেষ হয়ে গেছে — আবার "Facebook দিয়ে কানেক্ট করুন" চাপুন'); }
+  if (p.ws !== S.wsId() || p.uid !== req.user.id) bad('এই অনুরোধ আপনার অ্যাকাউন্টের নয়', 403);
+  const want = new Set((Array.isArray(b.pageIds) ? b.pageIds : []).map(String));
+  const take = new Set((Array.isArray(b.takeover) ? b.takeover : []).map(String));
+  if (!want.size) bad('অন্তত একটা পেজ বাছুন');
+  pending.delete(String(b.pendingId));
+  const connected = [], skipped = [];
+  for (const pg of p.pages) {
+    const id = String(pg.id); if (!want.has(id)) continue;
+    const owner = routeOwner('fb:' + id);
+    if (owner && owner !== S.wsId() && !take.has(id)) { skipped.push({ pageId: id, name: pg.name, reason: 'পেজটা অন্য একটা অ্যাকাউন্টে কানেক্ট করা আছে' }); continue; }
     const ig = pg.instagram_business_account || null;
-    const rec = { pageId: String(pg.id), name: pg.name, token: pg.access_token, igId: ig ? String(ig.id) : '', igUsername: ig ? (ig.username || '') : '', fbUserId: String(me.id), connectedAt: Date.now(), subscribeError: '' };
+    const rec = { pageId: id, name: pg.name, token: pg.access_token, igId: ig ? String(ig.id) : '', igUsername: ig ? (ig.username || '') : '', fbUserId: p.fbUserId, connectedAt: Date.now(), subscribeError: '' };
     try { await g('POST', `/${pg.id}/subscribed_apps`, { params: { subscribed_fields: CH.NEEDED.join(',') }, token: pg.access_token }); }
     catch (e) { rec.subscribeError = CH.errMsg(e); }
     detachElsewhere('page', rec.pageId, S.wsId());
     upsertPage(rec);
-    out.push({ ...pub.page(rec), subscribed: !rec.subscribeError });
+    connected.push({ ...pub.page(rec), subscribed: !rec.subscribeError });
   }
-  res.json({ ok: true, user: me.name, connected: out });
+  res.json({ ok: true, user: p.userName, connected, skipped });
 }));
 
 router.post('/page/:id/resubscribe', w(async (req, res) => {

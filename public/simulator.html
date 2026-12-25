@@ -20,4 +20,4 @@ $('s').onclick=()=>{const v=$('t').value.trim();if(v){$('t').value='';post({text
 $('im').onclick=()=>$('f').click();$('f').onchange=()=>{const f=$('f').files[0];if(!f)return;const r=new FileReader();r.onload=()=>{post({image:r.result});$('f').value=''};r.readAsDataURL(f)};
 $('rs').onclick=()=>{localStorage.sid='sim'+Math.random().toString(36).slice(2,8);sid=localStorage.sid;last='';$('m').innerHTML=''};
 poll();setInterval(poll,2000);
-</script></body></html>
+</script><script src="/i18n.js"></script></body></html>

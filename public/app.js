@@ -52,11 +52,28 @@ async function boot() {
   const me = await api('/me'); ME = me.user; SET = me.settings; USERS = await api('/users');
   drawTop(); const t = location.hash.slice(1); go(TABS.some(x => x[0] === t && can(x[2])) ? t : (SET.channels === 0 && can('settings') ? 'connect' : (TABS.find(x => can(x[2])) || TABS[0])[0])); bell(); sse();
 }
+const NAV_ICON = {
+  inbox: 'M4 5h16v14H4zM4 14h5l1 2h4l1-2h5', orders: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',
+  leads: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4 21c0-4 4-6 8-6s8 2 8 6', offers: 'M3 12V4h8l10 10-8 8zM7.5 8h.01',
+  products: 'M5 8h14l-1 13H6zM9 8V6a3 3 0 016 0v2', reports: 'M4 20h16M7 17v-6M12 17V6M17 17v-9',
+  desk: 'M2 9l10-5 10 5-10 5zM6 11v5c3 3 9 3 12 0v-5', team: 'M9 11a3 3 0 100-6 3 3 0 000 6zM3 20c0-6 12-6 12 0M16 5a3 3 0 010 6M17 15c3 0 4 2 4 5',
+  connect: 'M10 14l4-4M8 11l-3 3a3.5 3.5 0 005 5l3-3M16 13l3-3a3.5 3.5 0 00-5-5l-3 3', settings: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4',
+  sim: 'M9 3h6M10 3v6l-5 10a1.5 1.5 0 001.4 2h11.2a1.5 1.5 0 001.4-2L14 9V3', bell: 'M6 16V11a6 6 0 0112 0v5l2 2H4zM10 21h4'
+};
+const icon = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${NAV_ICON[n]}"/></svg>`;
+const NAV_GROUPS = [['inbox', 'orders', 'leads', 'offers', 'products'], ['reports', 'desk', 'team'], ['connect', 'settings']];
 function drawTop() {
-  $('#top').innerHTML = `<span class="brand">🤖 ${esc(SET.businessName || 'Shop Agent')}</span>` + TABS.filter(t => can(t[2])).map(t => `<button class="tabb ${tab === t[0] ? 'on' : ''}" data-a="tab" data-t="${t[0]}">${t[1]}</button>`).join('')
-    + `<a href="/simulator.html" target="_blank" class="tabb" style="text-decoration:none">🧪 সিমুলেটর</a><span class="sp"></span>`
-    + `<span class="small mut" title="${SET.hasAI ? 'Gemini চালু' : 'Gemini key নেই: ডেমো মোড'}">${SET.hasAI ? '🟢 AI' : '🟠 ডেমো'}</span> <span class="chip">${SET.aiLive ? '🔴 লাইভ' : '🧪 প্র্যাক্টিস'}</span>`
-    + `<button class="bell" data-a="bell">🔔${unread ? `<b>${unread}</b>` : ''}</button><span class="small">${esc(ME.name)}</span><button class="sec sm" data-a="logout">বের হন</button>`;
+  const tabBtn = t => `<button class="tabb ${tab === t[0] ? 'on' : ''}" data-a="tab" data-t="${t[0]}">${icon(t[0])}<span>${t[1].slice(t[1].indexOf(' ') + 1)}</span></button>`;
+  const nav = NAV_GROUPS.map(g => TABS.filter(t => g.includes(t[0]) && can(t[2])).map(tabBtn).join('')).filter(Boolean).join('<i class="nsep"></i>');
+  const name = SET.businessName || 'Shop Agent';
+  $('#top').innerHTML = `<div class="top-row"><span class="brand"><b class="logo">${esc(name.charAt(0).toUpperCase())}</b><span>${esc(name)}</span></span><span class="sp"></span>`
+    + `<span class="status ${SET.hasAI ? 'ok' : 'warn'}" title="${SET.hasAI ? 'Gemini চালু' : 'Gemini key নেই: ডেমো মোড'}">${SET.hasAI ? 'AI' : 'ডেমো'}</span>`
+    + `<span class="status ${SET.aiLive ? 'live' : 'warn'}">${SET.aiLive ? 'লাইভ' : 'প্র্যাক্টিস'}</span>`
+    + `<span id="langslot"></span><button class="bell" data-a="bell" title="নোটিফিকেশন">${icon('bell')}${unread ? `<b>${unread}</b>` : ''}</button>`
+    + `<span class="who">${esc(ME.name)}</span><button class="sec sm" data-a="logout">বের হন</button></div>`
+    + `<nav class="top-nav">${nav}<span class="sp"></span><a href="/simulator.html" target="_blank" class="tabb">${icon('sim')}<span>সিমুলেটর</span></a></nav>`;
+  const on = $('#top .tabb.on'), bar = $('#top .top-nav');
+  if (on && bar) bar.scrollLeft = on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2;
 }
 function go(t) {
   tab = t; location.hash = t; drawTop();
